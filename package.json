@@ -1,0 +1,25 @@
+{
+  "name": "vectorai-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VectorAI — Human-in-the-loop technical drawing to SVG conversion platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@vectorai/contracts && npm run build --workspace=@vectorai/api && npm run build --workspace=@vectorai/web",
+    "build:contracts": "npm run build --workspace=@vectorai/contracts",
+    "build:api": "npm run build --workspace=@vectorai/api",
+    "build:web": "npm run build --workspace=@vectorai/web",
+    "dev:api": "npm run dev --workspace=@vectorai/api",
+    "dev:web": "npm run dev --workspace=@vectorai/web",
+    "test:contracts": "npm run test --workspace=@vectorai/contracts",
+    "test:api": "npm run test --workspace=@vectorai/api",
+    "typecheck": "npm run typecheck --workspace=@vectorai/contracts && npm run typecheck --workspace=@vectorai/api && npm run typecheck --workspace=@vectorai/web"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

@@ -1,0 +1,606 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vectorai.local/schemas/ir-v1.0.schema.json",
+  "title": "VectorAI Internal Representation (IR) v1.0",
+  "type": "object",
+  "required": ["schema_version", "document", "entities"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "document": {
+      "type": "object",
+      "required": ["id", "units", "coordinate_system", "bounds"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "units": { "$ref": "#/$defs/ir_unit" },
+        "coordinate_system": {
+          "const": "cartesian_y_up"
+        },
+        "coordinate_convention": {
+          "type": "object",
+          "required": ["axis_x", "axis_y", "origin"],
+          "additionalProperties": false,
+          "properties": {
+            "axis_x": { "const": "right" },
+            "axis_y": { "const": "up" },
+            "origin": { "const": "document_origin" }
+          }
+        },
+        "bounds": { "$ref": "#/$defs/document_bounds" },
+        "raster_dimensions": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["width_px", "height_px"],
+              "additionalProperties": false,
+              "properties": {
+                "width_px": { "type": "integer", "minimum": 1 },
+                "height_px": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        },
+        "transforms": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raster_to_document": {
+                  "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/transform_2d" }]
+                },
+                "document_to_physical_mm": {
+                  "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/transform_2d" }]
+                }
+              }
+            }
+          ]
+        },
+        "calibration": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/calibration" }
+          ]
+        }
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entity"
+      }
+    }
+  },
+  "$defs": {
+    "ir_unit": {
+      "type": "string",
+      "enum": ["mm", "cm", "m", "inch", "pt", "px", "unknown"]
+    },
+    "physical_unit": {
+      "type": "string",
+      "enum": ["mm", "cm", "m", "inch", "pt"]
+    },
+    "point2d": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "scale_pair": {
+      "type": "array",
+      "items": { "type": "number", "exclusiveMinimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "document_bounds": {
+      "type": "object",
+      "required": ["min_x", "min_y", "max_x", "max_y"],
+      "additionalProperties": false,
+      "properties": {
+        "min_x": { "type": "number" },
+        "min_y": { "type": "number" },
+        "max_x": { "type": "number" },
+        "max_y": { "type": "number" }
+      }
+    },
+    "residual_error": {
+      "type": "object",
+      "required": ["rms", "max", "units"],
+      "additionalProperties": false,
+      "properties": {
+        "rms": { "type": "number", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0 },
+        "units": { "$ref": "#/$defs/ir_unit" }
+      }
+    },
+    "matrix_row_3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "transform_2d": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["model", "matrix"],
+          "additionalProperties": false,
+          "properties": {
+            "model": { "const": "affine" },
+            "matrix": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/matrix_row_3" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "residual_error": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/residual_error" }]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["model", "matrix"],
+          "additionalProperties": false,
+          "properties": {
+            "model": { "const": "homography" },
+            "matrix": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/matrix_row_3" },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "residual_error": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/residual_error" }]
+            }
+          }
+        }
+      ]
+    },
+    "calibration": {
+      "type": "object",
+      "required": ["status", "mode", "confirmed_by_user"],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["uncalibrated", "calibrated"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["none", "two_point", "multi_point", "ocr_assisted", "native_cad"]
+        },
+        "confirmed_by_user": { "type": "boolean" },
+        "units_per_px": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/scale_pair" }]
+        },
+        "mm_per_document_unit": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/scale_pair" }]
+        },
+        "reference_points": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["document_pt"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "source_px": {
+                "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point2d" }]
+              },
+              "document_pt": { "$ref": "#/$defs/point2d" },
+              "physical_mm": {
+                "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point2d" }]
+              }
+            }
+          }
+        },
+        "reference_measurements": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["start", "end", "expected_length", "units"],
+            "additionalProperties": false,
+            "properties": {
+              "start": { "$ref": "#/$defs/point2d" },
+              "end": { "$ref": "#/$defs/point2d" },
+              "expected_length": { "type": "number", "exclusiveMinimum": 0 },
+              "units": { "$ref": "#/$defs/physical_unit" }
+            }
+          }
+        },
+        "residual_error": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/residual_error" }]
+        },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "review_status": {
+      "type": "string",
+      "enum": ["needs_review", "accepted", "rejected", "manually_edited"]
+    },
+    "source_provenance": {
+      "type": "object",
+      "required": ["method"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "raster_detection",
+            "vector_pdf_extraction",
+            "dxf_native",
+            "dwg_adapter",
+            "manual_input"
+          ]
+        },
+        "source_file_id": { "type": ["string", "null"], "minLength": 1 },
+        "page_index": { "type": ["integer", "null"], "minimum": 0 },
+        "source_entity_handle": { "type": ["string", "null"], "minLength": 1 },
+        "region": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "region_coordinate_space": {
+          "type": ["string", "null"],
+          "enum": ["raster_px", "pdf_page_pt", "document", null]
+        },
+        "algorithm_name": { "type": ["string", "null"], "minLength": 1 },
+        "algorithm_version": { "type": ["string", "null"], "minLength": 1 },
+        "derived_from": {
+          "type": ["array", "null"],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "metadata": {
+          "type": ["object", "null"]
+        }
+      }
+    },
+    "entity_base": {
+      "type": "object",
+      "required": ["id", "type", "geometry", "layer", "source", "review_status", "attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "type": "string" },
+        "geometry": { "type": "object" },
+        "layer": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "#/$defs/source_provenance" },
+        "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "review_status": { "$ref": "#/$defs/review_status" },
+        "attributes": { "type": "object" }
+      }
+    },
+    "dimension_geometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["dimension_type", "start", "end", "text_position", "display_text"],
+          "additionalProperties": false,
+          "properties": {
+            "dimension_type": { "const": "linear" },
+            "start": { "$ref": "#/$defs/point2d" },
+            "end": { "$ref": "#/$defs/point2d" },
+            "dimension_line_point": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point2d" }]
+            },
+            "angle_deg": { "type": ["number", "null"] },
+            "text_position": { "$ref": "#/$defs/point2d" },
+            "display_text": { "type": "string" },
+            "measured_value": { "type": ["number", "null"] },
+            "units": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ir_unit" }]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["dimension_type", "start", "end", "text_position", "display_text"],
+          "additionalProperties": false,
+          "properties": {
+            "dimension_type": { "const": "aligned" },
+            "start": { "$ref": "#/$defs/point2d" },
+            "end": { "$ref": "#/$defs/point2d" },
+            "offset_point": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point2d" }]
+            },
+            "text_position": { "$ref": "#/$defs/point2d" },
+            "display_text": { "type": "string" },
+            "measured_value": { "type": ["number", "null"] },
+            "units": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ir_unit" }]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "dimension_type",
+            "vertex",
+            "first_arm_point",
+            "second_arm_point",
+            "text_position",
+            "display_text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dimension_type": { "const": "angular" },
+            "vertex": { "$ref": "#/$defs/point2d" },
+            "first_arm_point": { "$ref": "#/$defs/point2d" },
+            "second_arm_point": { "$ref": "#/$defs/point2d" },
+            "arc_point": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point2d" }]
+            },
+            "text_position": { "$ref": "#/$defs/point2d" },
+            "display_text": { "type": "string" },
+            "measured_value": { "type": ["number", "null"] },
+            "units": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ir_unit" }]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["dimension_type", "center", "chord_point", "text_position", "display_text"],
+          "additionalProperties": false,
+          "properties": {
+            "dimension_type": { "const": "radial" },
+            "center": { "$ref": "#/$defs/point2d" },
+            "chord_point": { "$ref": "#/$defs/point2d" },
+            "leader_length": { "type": ["number", "null"], "minimum": 0 },
+            "text_position": { "$ref": "#/$defs/point2d" },
+            "display_text": { "type": "string" },
+            "measured_value": { "type": ["number", "null"] },
+            "units": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ir_unit" }]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "dimension_type",
+            "center",
+            "first_point",
+            "second_point",
+            "text_position",
+            "display_text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dimension_type": { "const": "diameter" },
+            "center": { "$ref": "#/$defs/point2d" },
+            "first_point": { "$ref": "#/$defs/point2d" },
+            "second_point": { "$ref": "#/$defs/point2d" },
+            "text_position": { "$ref": "#/$defs/point2d" },
+            "display_text": { "type": "string" },
+            "measured_value": { "type": ["number", "null"] },
+            "units": {
+              "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ir_unit" }]
+            }
+          }
+        }
+      ]
+    },
+    "entity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "point" },
+            "geometry": {
+              "type": "object",
+              "required": ["position"],
+              "additionalProperties": false,
+              "properties": {
+                "position": { "$ref": "#/$defs/point2d" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "line" },
+            "geometry": {
+              "type": "object",
+              "required": ["start", "end"],
+              "additionalProperties": false,
+              "properties": {
+                "start": { "$ref": "#/$defs/point2d" },
+                "end": { "$ref": "#/$defs/point2d" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "polyline" },
+            "geometry": {
+              "type": "object",
+              "required": ["points", "closed"],
+              "additionalProperties": false,
+              "properties": {
+                "points": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": { "$ref": "#/$defs/point2d" }
+                },
+                "closed": { "type": "boolean" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "circle" },
+            "geometry": {
+              "type": "object",
+              "required": ["center", "radius"],
+              "additionalProperties": false,
+              "properties": {
+                "center": { "$ref": "#/$defs/point2d" },
+                "radius": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "arc" },
+            "geometry": {
+              "type": "object",
+              "required": [
+                "center",
+                "radius",
+                "start_angle_deg",
+                "end_angle_deg",
+                "sweep_direction"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "center": { "$ref": "#/$defs/point2d" },
+                "radius": { "type": "number", "exclusiveMinimum": 0 },
+                "start_angle_deg": { "type": "number" },
+                "end_angle_deg": { "type": "number" },
+                "sweep_direction": {
+                  "type": "string",
+                  "enum": ["clockwise", "counterclockwise"]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "ellipse" },
+            "geometry": {
+              "type": "object",
+              "required": ["center", "rx", "ry", "rotation_deg"],
+              "additionalProperties": false,
+              "properties": {
+                "center": { "$ref": "#/$defs/point2d" },
+                "rx": { "type": "number", "exclusiveMinimum": 0 },
+                "ry": { "type": "number", "exclusiveMinimum": 0 },
+                "rotation_deg": { "type": "number" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "polygon" },
+            "geometry": {
+              "type": "object",
+              "required": ["outer_ring"],
+              "additionalProperties": false,
+              "properties": {
+                "outer_ring": {
+                  "type": "array",
+                  "minItems": 3,
+                  "items": { "$ref": "#/$defs/point2d" }
+                },
+                "holes": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "minItems": 3,
+                    "items": { "$ref": "#/$defs/point2d" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "spline" },
+            "geometry": {
+              "type": "object",
+              "required": ["control_points", "degree", "closed"],
+              "additionalProperties": false,
+              "properties": {
+                "control_points": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": { "$ref": "#/$defs/point2d" }
+                },
+                "degree": { "type": "integer", "minimum": 1 },
+                "knots": {
+                  "type": "array",
+                  "items": { "type": "number" }
+                },
+                "closed": { "type": "boolean" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "text" },
+            "geometry": {
+              "type": "object",
+              "required": ["anchor", "content", "height", "rotation_deg"],
+              "additionalProperties": false,
+              "properties": {
+                "anchor": { "$ref": "#/$defs/point2d" },
+                "content": { "type": "string" },
+                "height": { "type": "number", "exclusiveMinimum": 0 },
+                "rotation_deg": { "type": "number" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "dimension" },
+            "geometry": { "$ref": "#/$defs/dimension_geometry" }
+          }
+        },
+        {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/entity_base" }],
+          "properties": {
+            "type": { "const": "image_reference" },
+            "geometry": {
+              "type": "object",
+              "required": ["origin", "width", "height", "uri"],
+              "additionalProperties": false,
+              "properties": {
+                "origin": { "$ref": "#/$defs/point2d" },
+                "width": { "type": "number", "exclusiveMinimum": 0 },
+                "height": { "type": "number", "exclusiveMinimum": 0 },
+                "uri": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
