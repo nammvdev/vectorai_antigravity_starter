@@ -57,6 +57,25 @@ def _build_synthetic_jpeg_header(width_px: int, height_px: int, components: int 
     return b"\xff\xd8" + sof_segment + b"\xff\xd9"
 
 
+def _inject_exif_orientation(
+    jpeg_bytes: bytes,
+    orientation: int,
+    *,
+    endian: str = "II",
+) -> bytes:
+    """Insert an APP1 Exif TIFF IFD0 segment with Orientation tag 0x0112."""
+    fmt_prefix = "<" if endian == "II" else ">"
+    tiff = bytearray(b"II\x2a\x00" if endian == "II" else b"MM\x00\x2a")
+    tiff += struct.pack(f"{fmt_prefix}I", 8)
+    tiff += struct.pack(f"{fmt_prefix}H", 1)
+    tiff += struct.pack(f"{fmt_prefix}HHI", 0x0112, 3, 1)
+    tiff += struct.pack(f"{fmt_prefix}HH", orientation, 0)
+    tiff += struct.pack(f"{fmt_prefix}I", 0)
+    app1_payload = b"Exif\x00\x00" + bytes(tiff)
+    app1 = b"\xff\xe1" + struct.pack(">H", len(app1_payload) + 2) + app1_payload
+    return jpeg_bytes[:2] + app1 + jpeg_bytes[2:]
+
+
 def test_load_and_validate_png_and_jpeg() -> None:
     canvas = np.full((120, 200, 3), 255, dtype=np.uint8)
     cv2.line(canvas, (20, 60), (180, 60), (0, 0, 0), 2)
@@ -261,3 +280,58 @@ def test_preprocess_border_hugging_lines_are_not_clipped_when_deskewed() -> None
 
         restored = deskewed_to_original_point(result, mapped)
         assert math.hypot(restored[0] - corner[0], restored[1] - corner[1]) < 1e-9
+
+
+@pytest.mark.parametrize(
+    ("orientation", "expected_size", "expected_marker_quadrant"),
+    [
+        (1, (160, 80), "top_left"),
+        (3, (160, 80), "bottom_right"),  # 180 deg
+        (6, (80, 160), "top_right"),     # 90 deg CW
+        (8, (80, 160), "bottom_left"),   # 270 deg CW (90 deg CCW)
+    ],
+)
+def test_jpeg_exif_orientation_normalizes_dimensions_and_pixels_once(
+    orientation: int,
+    expected_size: tuple[int, int],
+    expected_marker_quadrant: str,
+) -> None:
+    # Stored raw image is 160x80 with a dark block in the stored top-left corner.
+    raw_img = np.full((80, 160, 3), 255, dtype=np.uint8)
+    raw_img[4:20, 4:24] = 0
+    jpeg_with_exif = _inject_exif_orientation(_encode_jpeg(raw_img), orientation)
+
+    loaded = load_and_validate_image(
+        jpeg_with_exif,
+        filename=f"orient_{orientation}.jpg",
+        declared_mime="image/jpeg",
+    )
+    assert loaded.exif_orientation == orientation
+    assert (loaded.width_px, loaded.height_px) == expected_size
+    assert loaded.image_bgr.shape[:2] == (expected_size[1], expected_size[0])
+
+    # Verify marker moved to the expected normalized visual quadrant (not unrotated or double-rotated).
+    h, w = loaded.height_px, loaded.width_px
+    quadrants = {
+        "top_left": loaded.image_bgr[: h // 2, : w // 2],
+        "top_right": loaded.image_bgr[: h // 2, w // 2 :],
+        "bottom_left": loaded.image_bgr[h // 2 :, : w // 2],
+        "bottom_right": loaded.image_bgr[h // 2 :, w // 2 :],
+    }
+    dark_quadrant = min(quadrants, key=lambda name: float(np.mean(quadrants[name])))
+    assert dark_quadrant == expected_marker_quadrant
+
+
+def test_jpeg_exif_big_endian_and_grayscale_channel_preservation() -> None:
+    gray = np.full((64, 128), 255, dtype=np.uint8)
+    gray[4:20, 4:20] = 0
+    ok, buf = cv2.imencode(".jpg", gray, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    assert ok
+    jpeg_mm = _inject_exif_orientation(buf.tobytes(), 6, endian="MM")
+
+    loaded = load_and_validate_image(jpeg_mm, filename="gray_rot90.jpg", declared_mime="image/jpeg")
+    assert loaded.exif_orientation == 6
+    assert loaded.original_channels == 1
+    assert (loaded.width_px, loaded.height_px) == (64, 128)
+    # Dark square originally at top-left (y=4..20, x=4..20) rotates 90 deg CW to top-right.
+    assert float(np.mean(loaded.image_bgr[:32, 32:])) < float(np.mean(loaded.image_bgr[:32, :32]))

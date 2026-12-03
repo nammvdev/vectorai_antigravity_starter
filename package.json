@@ -16,6 +16,7 @@
     "dev:web": "npm run dev --workspace=@vectorai/web",
     "test:contracts": "npm run test --workspace=@vectorai/contracts",
     "test:api": "npm run test --workspace=@vectorai/api",
+    "test:web": "npm run test --workspace=@vectorai/web",
     "typecheck": "npm run typecheck --workspace=@vectorai/contracts && npm run typecheck --workspace=@vectorai/api && npm run typecheck --workspace=@vectorai/web"
   },
   "engines": {

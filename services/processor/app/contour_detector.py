@@ -214,8 +214,10 @@ def detect_contours(
             max(cfg.min_approx_epsilon_px, cfg.approx_epsilon_ratio * perimeter),
         )
         approx = cv2.approxPolyDP(contour, epsilon, closed=True)
+        # Offset OpenCV integer contour indices by +0.5 so vertices lie at pixel centers
+        # in continuous [0, W]x[0, H] coordinates rather than top-left pixel corners.
         vertices: list[Point2D] = [
-            (float(pt[0][0] - pad), float(pt[0][1] - pad)) for pt in approx
+            (float(pt[0][0] - pad) + 0.5, float(pt[0][1] - pad) + 0.5) for pt in approx
         ]
 
         if not is_simple_polygon(vertices):

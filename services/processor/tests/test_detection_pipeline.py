@@ -414,3 +414,88 @@ def test_12_polyline_ir_generation_and_validator_rejects_invalid_documents() -> 
     with pytest.raises(IRValidationError) as poly_err:
         validate_ir_document(bad_poly)
     assert any("self-intersect" in msg for msg in poly_err.value.errors)
+
+
+def test_13_pixel_center_convention_and_boundary_containment() -> None:
+    # 1-px horizontal line at pixel row y=80 (x=40..280) and 1-px vertical line at x=110 (y=110..180)
+    # on a 320x200 image. Under pixel-center convention, pixel (col, row) maps to (col+0.5, row+0.5).
+    w, h = 320, 200
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    cv2.line(img, (40, 80), (280, 80), (0, 0, 0), 1)
+    cv2.line(img, (110, 110), (110, 180), (0, 0, 0), 1)
+
+    result = run_detection_pipeline(_encode_png_to_loaded(img))
+    _assert_common_ir_invariants(result, w, h)
+    lines = [e for e in result.ir_document["entities"] if e["type"] == "line"]
+    assert len(lines) == 2
+
+    horiz = min(
+        lines,
+        key=lambda e: abs(e["geometry"]["start"][1] - e["geometry"]["end"][1]),
+    )
+    vert = max(
+        lines,
+        key=lambda e: abs(e["geometry"]["start"][1] - e["geometry"]["end"][1]),
+    )
+
+    h_p1, h_p2 = _line_endpoints_in_original_raster(result, horiz)
+    assert abs(0.5 * (h_p1[1] + h_p2[1]) - 80.5) <= 0.1
+    assert _angle_diff_deg(_undirected_angle_deg(h_p1, h_p2), 0.0) <= 0.5
+
+    v_p1, v_p2 = _line_endpoints_in_original_raster(result, vert)
+    assert abs(0.5 * (v_p1[0] + v_p2[0]) - 110.5) <= 0.1
+    assert _angle_diff_deg(_undirected_angle_deg(v_p1, v_p2), 90.0) <= 0.5
+
+    # Border-touching rectangle must map strictly inside [0.5, w - 0.5] x [0.5, h - 0.5].
+    bw, bh = 160, 120
+    border_img = np.full((bh, bw, 3), 255, dtype=np.uint8)
+    cv2.rectangle(border_img, (0, 0), (bw - 1, bh - 1), (0, 0, 0), 2)
+    border_res = run_detection_pipeline(_encode_png_to_loaded(border_img))
+    _assert_common_ir_invariants(border_res, bw, bh)
+    assert len(border_res.ir_document["entities"]) == 1
+    ring = [
+        border_res.mapper.document_to_original(pt)
+        for pt in border_res.ir_document["entities"][0]["geometry"]["outer_ring"]
+    ]
+    for x, y in ring:
+        assert 0.5 <= x <= bw - 0.5
+        assert 0.5 <= y <= bh - 0.5
+
+
+def test_14_exif_rotated_jpeg_uses_normalized_bounds_and_coordinates() -> None:
+    import struct
+
+    # Raw stored JPEG is 300x200 with EXIF Orientation=6 (90 deg CW -> visual 200x300).
+    raw = np.full((200, 300, 3), 255, dtype=np.uint8)
+    cv2.rectangle(raw, (30, 40), (270, 160), (0, 0, 0), 3)
+    ok, buf = cv2.imencode(".jpg", raw, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    assert ok
+
+    tiff = bytearray(b"II\x2a\x00\x08\x00\x00\x00")
+    tiff += struct.pack("<HHHIHHI", 1, 0x0112, 3, 1, 6, 0, 0)
+    app1_payload = b"Exif\x00\x00" + bytes(tiff)
+    app1 = b"\xff\xe1" + struct.pack(">H", len(app1_payload) + 2) + app1_payload
+    jpeg_rot90 = buf.tobytes()[:2] + app1 + buf.tobytes()[2:]
+
+    loaded = load_and_validate_image(jpeg_rot90, filename="rot90.jpg", declared_mime="image/jpeg")
+    result = run_detection_pipeline(loaded)
+    _assert_common_ir_invariants(result, 200, 300)
+    assert result.ir_document["document"]["bounds"] == {
+        "min_x": 0.0,
+        "min_y": 0.0,
+        "max_x": 200.0,
+        "max_y": 300.0,
+    }
+    polygons = [e for e in result.ir_document["entities"] if e["type"] == "polygon"]
+    assert len(polygons) == 1
+    # Original (30..270, 40..160) in 300x200 rotated 90 deg CW becomes x in 40..160, y in 30..270.
+    ring_orig = [
+        result.mapper.document_to_original(pt)
+        for pt in polygons[0]["geometry"]["outer_ring"]
+    ]
+    xs = [pt[0] for pt in ring_orig]
+    ys = [pt[1] for pt in ring_orig]
+    assert 35.0 <= min(xs) <= 45.0
+    assert 155.0 <= max(xs) <= 165.0
+    assert 25.0 <= min(ys) <= 35.0
+    assert 265.0 <= max(ys) <= 275.0

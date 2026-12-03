@@ -5,9 +5,7 @@ import type {
   IRContractInfoResponse,
   ProcessorBridgeHealthResponse,
 } from "@vectorai/contracts";
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+import { getApiBaseUrl } from "@/lib/processApi";
 
 function statusClass(status: string | undefined): string {
   if (status === "ok") return "pill pill-ok";
@@ -15,7 +13,12 @@ function statusClass(status: string | undefined): string {
   return "pill pill-err";
 }
 
-export function ServiceStatusPanel() {
+export interface ServiceStatusPanelProps {
+  compact?: boolean;
+}
+
+export function ServiceStatusPanel({ compact = false }: ServiceStatusPanelProps) {
+  const apiBaseUrl = getApiBaseUrl();
   const [loading, setLoading] = useState<boolean>(true);
   const [bridgeHealth, setBridgeHealth] =
     useState<ProcessorBridgeHealthResponse | null>(null);
@@ -28,8 +31,8 @@ export function ServiceStatusPanel() {
 
     try {
       const [healthRes, irRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/health/processor`, { cache: "no-store" }),
-        fetch(`${API_BASE_URL}/api/contracts/ir`, { cache: "no-store" }),
+        fetch(`${apiBaseUrl}/health/processor`, { cache: "no-store" }),
+        fetch(`${apiBaseUrl}/api/contracts/ir`, { cache: "no-store" }),
       ]);
 
       const healthJson =
@@ -50,7 +53,7 @@ export function ServiceStatusPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [apiBaseUrl]);
 
   useEffect(() => {
     void checkServices();
@@ -61,25 +64,43 @@ export function ServiceStatusPanel() {
 
   return (
     <>
-      <div className="header">
-        <div>
-          <span className="badge">MVP 0 — Foundation</span>
-          <h1>VectorAI Architecture Workbench</h1>
-          <p className="subtitle">
-            Human-in-the-loop technical drawing to SVG platform. Priority:
-            geometric accuracy, explicit provenance, and deterministic
-            validation.
-          </p>
+      {!compact && (
+        <div className="header">
+          <div>
+            <span className="badge">MVP 0 — Foundation</span>
+            <h1>VectorAI Architecture Workbench</h1>
+            <p className="subtitle">
+              Human-in-the-loop technical drawing to SVG platform. Priority:
+              geometric accuracy, explicit provenance, and deterministic
+              validation.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void checkServices()}
+            disabled={loading}
+          >
+            {loading ? "Checking..." : "Refresh Health"}
+          </button>
         </div>
-        <button
-          type="button"
-          className="button"
-          onClick={() => void checkServices()}
-          disabled={loading}
-        >
-          {loading ? "Checking..." : "Refresh Health"}
-        </button>
-      </div>
+      )}
+
+      {compact && (
+        <div className="card-header" style={{ marginBottom: 12 }}>
+          <span className="section-title" style={{ marginBottom: 0 }}>
+            Service Diagnostics
+          </span>
+          <button
+            type="button"
+            className="button button-sm"
+            onClick={() => void checkServices()}
+            disabled={loading}
+          >
+            {loading ? "Checking..." : "Refresh Health"}
+          </button>
+        </div>
+      )}
 
       {fetchError && (
         <div className="card" style={{ marginBottom: 20 }}>
@@ -88,7 +109,7 @@ export function ServiceStatusPanel() {
             <span className="pill pill-err">unreachable</span>
           </div>
           <div className="error-box">
-            Failed to connect to Express API at <code>{API_BASE_URL}</code>:{" "}
+            Failed to connect to Express API at <code>{apiBaseUrl}</code>:{" "}
             {fetchError}
           </div>
         </div>
@@ -105,7 +126,7 @@ export function ServiceStatusPanel() {
               Port: <code>3000</code>
             </div>
             <div>
-              Configured API: <code>{API_BASE_URL}</code>
+              Configured API: <code>{apiBaseUrl}</code>
             </div>
             <div>
               Mode: <code>App Router + TypeScript</code>
@@ -122,7 +143,7 @@ export function ServiceStatusPanel() {
           </div>
           <div className="meta">
             <div>
-              Endpoint: <code>GET {API_BASE_URL}/health</code>
+              Endpoint: <code>GET {apiBaseUrl}/health</code>
             </div>
             <div>
               Version: <code>{apiHealth?.version ?? "—"}</code>
@@ -147,7 +168,7 @@ export function ServiceStatusPanel() {
           </div>
           <div className="meta">
             <div>
-              Bridge: <code>GET {API_BASE_URL}/health/processor</code>
+              Bridge: <code>GET {apiBaseUrl}/health/processor</code>
             </div>
             <div>
               Python:{" "}

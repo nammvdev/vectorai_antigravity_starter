@@ -5,8 +5,9 @@ from typing import Literal
 import cv2
 import numpy as np
 
-DenoiseMethod = Literal["none", "median", "gaussian"]
+DenoiseMethod = Literal["none", "median", "gaussian", "bilateral"]
 ThresholdMethod = Literal["otsu", "adaptive_gaussian"]
+BackgroundMode = Literal["auto", "light", "dark"]
 Point2D = tuple[float, float]
 
 
@@ -14,11 +15,20 @@ Point2D = tuple[float, float]
 class PreprocessingConfig:
     """Deterministic OpenCV preprocessing options for B&W technical drawings."""
 
-    denoise_method: DenoiseMethod = "median"
+    denoise_method: DenoiseMethod = "none"
     denoise_kernel_size: int = 3
+    bilateral_sigma_color: float = 25.0
+    bilateral_sigma_space: float = 3.0
+    enable_background_normalization: bool = False
+    background_kernel_size: int = 51
+    background_mode: BackgroundMode = "auto"
     threshold_method: ThresholdMethod = "otsu"
     adaptive_block_size: int = 31
     adaptive_c: int = 10
+    enable_despeckle: bool = True
+    despeckle_max_area_px: int = 4
+    despeckle_max_extent_px: int = 2
+    despeckle_connectivity: Literal[4, 8] = 8
     enable_deskew: bool = True
     expand_canvas_on_deskew: bool = True
     deskew_max_angle_deg: float = 15.0
@@ -56,6 +66,7 @@ class PreprocessingResult:
     deskew_transform: DeskewTransform
     light_background_detected: bool
     steps_applied: list[str]
+    despeckled_components_removed: int = 0
 
 
 def _identity_affine_matrix() -> list[list[float]]:
@@ -92,6 +103,61 @@ def original_to_deskewed_point(
 def _ensure_odd_kernel(size: int, minimum: int = 3) -> int:
     clamped = max(minimum, int(size))
     return clamped if clamped % 2 == 1 else clamped + 1
+
+
+def _normalize_background(
+    grayscale: np.ndarray,
+    *,
+    light_background: bool,
+    kernel_size: int,
+) -> np.ndarray:
+    """Estimate smooth local paper illumination via morphology and divide/subtract to flatten shading."""
+    k = _ensure_odd_kernel(kernel_size, minimum=5)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    if light_background:
+        local_bg = cv2.morphologyEx(grayscale, cv2.MORPH_CLOSE, kernel)
+        local_bg = np.maximum(local_bg, 1)
+        return cv2.divide(grayscale, local_bg, scale=255)
+    local_bg = cv2.morphologyEx(grayscale, cv2.MORPH_OPEN, kernel)
+    return cv2.subtract(grayscale, local_bg)
+
+
+def despeckle_binary_fg(
+    binary_fg: np.ndarray,
+    *,
+    max_area_px: int = 4,
+    max_extent_px: int = 2,
+    connectivity: Literal[4, 8] = 8,
+) -> tuple[np.ndarray, int]:
+    """Remove only tiny isolated foreground specks without breaking thin 1-px strokes.
+
+    A component is removed only when BOTH `area <= max_area_px` and
+    `max(bbox_width, bbox_height) <= max_extent_px`, so any connected stroke
+    or component >= (max_extent_px + 1) px is preserved intact.
+    """
+    if binary_fg.size == 0 or max_area_px <= 0 or max_extent_px <= 0:
+        return binary_fg.copy(), 0
+
+    conn = 8 if connectivity == 8 else 4
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+        binary_fg, connectivity=conn
+    )
+    if num_labels <= 1:
+        return binary_fg.copy(), 0
+
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    widths = stats[1:, cv2.CC_STAT_WIDTH]
+    heights = stats[1:, cv2.CC_STAT_HEIGHT]
+    extents = np.maximum(widths, heights)
+    remove_mask = (areas <= max_area_px) & (extents <= max_extent_px)
+    removed_count = int(np.count_nonzero(remove_mask))
+    if removed_count == 0:
+        return binary_fg.copy(), 0
+
+    keep_lut = np.empty(num_labels, dtype=np.uint8)
+    keep_lut[0] = 0
+    keep_lut[1:] = np.where(remove_mask, 0, 255).astype(np.uint8)
+    return keep_lut[labels], removed_count
 
 
 def estimate_skew_angle_deg(
@@ -166,7 +232,7 @@ def preprocess_image(
     image_bgr: np.ndarray,
     config: PreprocessingConfig | None = None,
 ) -> PreprocessingResult:
-    """Run grayscale -> denoise -> threshold -> basic deskew on a BGR technical drawing."""
+    """Run grayscale -> configurable denoise -> optional bg norm -> threshold -> despeckle -> deskew."""
     cfg = config or PreprocessingConfig()
     steps: list[str] = []
 
@@ -181,19 +247,44 @@ def preprocess_image(
         k = _ensure_odd_kernel(cfg.denoise_kernel_size)
         denoised = cv2.GaussianBlur(grayscale, (k, k), 0.0)
         steps.append(f"denoise_gaussian_{k}")
+    elif cfg.denoise_method == "bilateral":
+        k = _ensure_odd_kernel(cfg.denoise_kernel_size)
+        denoised = cv2.bilateralFilter(
+            grayscale,
+            d=k,
+            sigmaColor=cfg.bilateral_sigma_color,
+            sigmaSpace=cfg.bilateral_sigma_space,
+        )
+        steps.append(f"denoise_bilateral_{k}")
     else:
         denoised = grayscale.copy()
         steps.append("denoise_none")
 
-    # Standard technical drawings have dark strokes on light paper (median background >= 127).
-    light_background_detected = float(np.median(denoised)) >= 127.0
+    if cfg.background_mode == "light":
+        light_background_detected = True
+    elif cfg.background_mode == "dark":
+        light_background_detected = False
+    else:
+        # Standard technical drawings have dark strokes on light paper (median background >= 127).
+        light_background_detected = float(np.median(denoised)) >= 127.0
+
+    threshold_input = denoised
+    if cfg.enable_background_normalization:
+        k_bg = _ensure_odd_kernel(cfg.background_kernel_size, minimum=5)
+        threshold_input = _normalize_background(
+            denoised,
+            light_background=light_background_detected,
+            kernel_size=k_bg,
+        )
+        steps.append(f"normalize_background_{k_bg}")
+
     if cfg.threshold_method == "adaptive_gaussian":
         block_size = _ensure_odd_kernel(cfg.adaptive_block_size, minimum=3)
         thresh_flag = (
             cv2.THRESH_BINARY_INV if light_background_detected else cv2.THRESH_BINARY
         )
         binary_fg = cv2.adaptiveThreshold(
-            denoised,
+            threshold_input,
             255,
             cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
             thresh_flag,
@@ -207,8 +298,18 @@ def preprocess_image(
             if light_background_detected
             else (cv2.THRESH_BINARY | cv2.THRESH_OTSU)
         )
-        _, binary_fg = cv2.threshold(denoised, 0, 255, thresh_flag)
+        _, binary_fg = cv2.threshold(threshold_input, 0, 255, thresh_flag)
         steps.append("threshold_otsu")
+
+    despeckled_removed = 0
+    if cfg.enable_despeckle:
+        binary_fg, despeckled_removed = despeckle_binary_fg(
+            binary_fg,
+            max_area_px=cfg.despeckle_max_area_px,
+            max_extent_px=cfg.despeckle_max_extent_px,
+            connectivity=cfg.despeckle_connectivity,
+        )
+        steps.append(f"despeckle_cc_{cfg.despeckle_max_area_px}_{cfg.despeckle_max_extent_px}")
 
     height, width = binary_fg.shape[:2]
     deskew_angle = 0.0
@@ -291,4 +392,5 @@ def preprocess_image(
         deskew_transform=deskew_transform,
         light_background_detected=light_background_detected,
         steps_applied=steps,
+        despeckled_components_removed=despeckled_removed,
     )

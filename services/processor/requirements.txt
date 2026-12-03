@@ -1,6 +1,7 @@
 fastapi==0.115.6
 uvicorn==0.34.0
 pydantic==2.10.4
+python-multipart==0.0.20
 numpy==2.2.3
 opencv-python-headless==4.11.0.86
 jsonschema==4.23.0

@@ -5,17 +5,18 @@ import time
 from fastapi import FastAPI
 
 from app.contracts import ServiceHealthResponse
+from app.routes.processing import router as processing_router
 
 APP_VERSION = "0.1.0"
 _START_TIME = time.monotonic()
 
 
 def create_app() -> FastAPI:
-    """Create the FastAPI application for MVP 0 Foundation."""
+    """Create the FastAPI application for the VectorAI processor service."""
     application = FastAPI(
         title="VectorAI Processor",
         version=APP_VERSION,
-        description="Python FastAPI processing service for VectorAI (MVP 0 Foundation)",
+        description="Python FastAPI processing service for VectorAI (MVP 1 Raster-to-SVG)",
     )
 
     @application.get("/health", response_model=ServiceHealthResponse)
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
             },
         )
 
+    application.include_router(processing_router)
     return application
 
 

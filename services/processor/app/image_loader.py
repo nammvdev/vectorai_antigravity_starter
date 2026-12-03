@@ -69,6 +69,7 @@ class LoadedImage:
     detected_format: ImageFormat
     safe_filename: str
     byte_size: int
+    exif_orientation: int = 1
 
 
 def sanitize_filename(filename: str | None) -> str:
@@ -161,6 +162,91 @@ def _inspect_jpeg_header(raw_bytes: bytes) -> tuple[int, int, int]:
         "decode_failed",
         "JPEG header is missing valid Start-of-Frame dimensions.",
     )
+
+
+def _extract_jpeg_exif_orientation(raw_bytes: bytes) -> int:
+    """Read EXIF TIFF IFD0 Orientation tag (0x0112) from a JPEG APP1 segment, defaulting to 1."""
+    n = len(raw_bytes)
+    pos = 2  # Skip SOI (FF D8)
+    while pos < n:
+        while pos < n and raw_bytes[pos] != 0xFF:
+            pos += 1
+        while pos < n and raw_bytes[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            break
+        marker = raw_bytes[pos]
+        pos += 1
+
+        if marker == 0x00 or (0xD0 <= marker <= 0xD8):
+            continue
+        if marker == 0xD9 or marker == 0xDA:  # EOI or SOS
+            break
+        if pos + 2 > n:
+            break
+        seg_len = int.from_bytes(raw_bytes[pos : pos + 2], "big")
+        if seg_len < 2 or pos + seg_len > n:
+            break
+
+        if marker == 0xE1 and seg_len >= 16:  # APP1
+            seg_data = raw_bytes[pos + 2 : pos + seg_len]
+            if seg_data.startswith(b"Exif\x00\x00"):
+                tiff = seg_data[6:]
+                if len(tiff) >= 8:
+                    endian_tag = tiff[:2]
+                    if endian_tag == b"II":
+                        endian = "little"
+                    elif endian_tag == b"MM":
+                        endian = "big"
+                    else:
+                        endian = ""
+                    if endian:
+                        magic = int.from_bytes(tiff[2:4], endian)
+                        ifd0_offset = int.from_bytes(tiff[4:8], endian)
+                        if magic == 42 and 8 <= ifd0_offset <= len(tiff) - 2:
+                            entry_count = int.from_bytes(
+                                tiff[ifd0_offset : ifd0_offset + 2], endian
+                            )
+                            entries_start = ifd0_offset + 2
+                            for idx in range(entry_count):
+                                entry_off = entries_start + idx * 12
+                                if entry_off + 12 > len(tiff):
+                                    break
+                                tag = int.from_bytes(
+                                    tiff[entry_off : entry_off + 2], endian
+                                )
+                                field_type = int.from_bytes(
+                                    tiff[entry_off + 2 : entry_off + 4], endian
+                                )
+                                count = int.from_bytes(
+                                    tiff[entry_off + 4 : entry_off + 8], endian
+                                )
+                                if tag == 0x0112 and field_type == 3 and count >= 1:
+                                    val = int.from_bytes(
+                                        tiff[entry_off + 8 : entry_off + 10], endian
+                                    )
+                                    return val if 1 <= val <= 8 else 1
+        pos += seg_len
+    return 1
+
+
+def _apply_exif_orientation(image: np.ndarray, orientation: int) -> np.ndarray:
+    """Apply canonical EXIF orientation (1..8) once to normalize decoded raster to upright view."""
+    if orientation == 2:
+        return cv2.flip(image, 1)
+    if orientation == 3:
+        return cv2.rotate(image, cv2.ROTATE_180)
+    if orientation == 4:
+        return cv2.flip(image, 0)
+    if orientation == 5:
+        return cv2.transpose(image)
+    if orientation == 6:
+        return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    if orientation == 7:
+        return cv2.rotate(cv2.flip(image, 1), cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if orientation == 8:
+        return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return image
 
 
 def _validate_declared_dimensions(
@@ -284,12 +370,25 @@ def load_and_validate_image(
     )
 
     buffer = np.frombuffer(raw_bytes, dtype=np.uint8)
-    decoded = cv2.imdecode(buffer, cv2.IMREAD_UNCHANGED)
+    # Disable OpenCV's automatic JPEG EXIF rotation so we normalize explicitly once below
+    # while preserving grayscale channel count and PNG alpha/16-bit decoding.
+    decode_flags = (
+        cv2.IMREAD_UNCHANGED | cv2.IMREAD_IGNORE_ORIENTATION
+        if detected_format == "jpeg"
+        else cv2.IMREAD_UNCHANGED
+    )
+    decoded = cv2.imdecode(buffer, decode_flags)
     if decoded is None or decoded.size == 0:
         raise ImageValidationError(
             "decode_failed",
             "OpenCV failed to decode the image bytes.",
         )
+
+    exif_orientation = 1
+    if detected_format == "jpeg":
+        exif_orientation = _extract_jpeg_exif_orientation(raw_bytes)
+        if exif_orientation != 1:
+            decoded = _apply_exif_orientation(decoded, exif_orientation)
 
     height_px, width_px = int(decoded.shape[0]), int(decoded.shape[1])
     _validate_declared_dimensions(
@@ -315,4 +414,5 @@ def load_and_validate_image(
         detected_format=detected_format,
         safe_filename=safe_name,
         byte_size=byte_size,
+        exif_orientation=exif_orientation,
     )

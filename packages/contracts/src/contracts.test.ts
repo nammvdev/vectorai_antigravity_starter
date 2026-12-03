@@ -5,10 +5,16 @@ import {
   SUPPORTED_DIMENSION_TYPES,
   SUPPORTED_IR_ENTITY_TYPES,
   SUPPORTED_REVIEW_STATUSES,
+  isProcessingErrorResponse,
   type IRDocument,
   type IREntity,
+  type ProcessSuccessResponse,
 } from "./index.js";
-import { validateIRDocument, validateIRSchema } from "./validate.js";
+import {
+  validateIRDocument,
+  validateIRSchema,
+  validateProcessSuccessResponse,
+} from "./validate.js";
 
 function createValidBaseDocument(): IRDocument {
   return {
@@ -579,4 +585,48 @@ test("AJV rejects invalid provenance fields, unknown entity keys, and invalid af
     },
   };
   assert.equal(validateIRSchema(badTransform).valid, false);
+});
+
+test("validateProcessSuccessResponse and isProcessingErrorResponse validate processor envelopes", () => {
+  const irDoc = createValidBaseDocument();
+  const validPayload: ProcessSuccessResponse = {
+    success: true,
+    data: {
+      ir_document: irDoc,
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -6800 10001 8000"><metadata/></svg>',
+      summary: {
+        width_px: 4961,
+        height_px: 3508,
+        entity_count: 0,
+        validation_passed: true,
+        schema_version: "1.0",
+        document_id: irDoc.document.id,
+        detected_format: "png",
+        units: "mm",
+        deskew_applied: false,
+        deskew_angle_deg: 0,
+        svg_viewbox: "-2500.5 -6800 10001 8000",
+      },
+    },
+  };
+
+  assert.equal(validateProcessSuccessResponse(validPayload).valid, true);
+
+  const malformed = {
+    success: true,
+    data: {
+      ...validPayload.data,
+      svg: "not-svg",
+    },
+  };
+  assert.equal(validateProcessSuccessResponse(malformed).valid, false);
+
+  assert.equal(
+    isProcessingErrorResponse({
+      success: false,
+      error: { code: "empty_file", message: "Uploaded image is empty.", details: null },
+    }),
+    true
+  );
+  assert.equal(isProcessingErrorResponse({ detail: "FastAPI default error" }), false);
 });

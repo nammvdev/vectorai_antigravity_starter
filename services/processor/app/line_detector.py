@@ -57,8 +57,8 @@ def _sample_foreground_support(
     hits = 0
     for i in range(steps):
         t = i / max(1, steps - 1)
-        x = int(round(start[0] + t * (end[0] - start[0])))
-        y = int(round(start[1] + t * (end[1] - start[1])))
+        x = int(math.floor(start[0] + t * (end[0] - start[0])))
+        y = int(math.floor(start[1] + t * (end[1] - start[1])))
         x0, x1 = max(0, x - 1), min(width, x + 2)
         y0, y1 = max(0, y - 1), min(height, y + 2)
         if x0 < x1 and y0 < y1 and np.any(binary_fg[y0:y1, x0:x1] > 0):
@@ -196,8 +196,10 @@ def detect_lines(
 
     raw_segments: list[tuple[Point2D, Point2D]] = []
     for row in raw[:, 0, :]:
-        p1 = (float(row[0]), float(row[1]))
-        p2 = (float(row[2]), float(row[3]))
+        # Convert OpenCV integer pixel-index coordinates [0, W-1]x[0, H-1] to
+        # continuous pixel-center coordinates [0.5, W-0.5]x[0.5, H-0.5].
+        p1 = (float(row[0]) + 0.5, float(row[1]) + 0.5)
+        p2 = (float(row[2]) + 0.5, float(row[3]) + 0.5)
         if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) >= cfg.min_line_length_px:
             raw_segments.append((p1, p2))
 

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VectorAI — Technical Drawing to SVG Platform",
+  title: "VectorAI — Raster to SVG Floor-Plan Workbench",
   description:
-    "Human-in-the-loop technical drawing raster/vector conversion platform (MVP 0 Foundation).",
+    "Human-in-the-loop technical drawing raster-to-SVG conversion workbench (MVP 1).",
 };
 
 export default function RootLayout({

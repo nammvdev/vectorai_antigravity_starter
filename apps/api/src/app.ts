@@ -9,7 +9,14 @@ import {
   type ProcessorBridgeHealthResponse,
   type ServiceHealthResponse,
 } from "@vectorai/contracts";
-import type { ApiConfig } from "./config.js";
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  DEFAULT_PROCESSOR_PROCESS_TIMEOUT_MS,
+  type ApiConfig,
+} from "./config.js";
+import { errorHandler } from "./middleware/errorHandler.js";
+import { createProcessRouter } from "./routes/processRoutes.js";
+import { createProcessorClient } from "./services/processorClient.js";
 
 function buildApiHealth(config: ApiConfig): ServiceHealthResponse {
   return {
@@ -93,6 +100,22 @@ export function createApp(config: ApiConfig): Express {
       });
     }
   );
+
+  const processorClient = createProcessorClient({
+    baseUrl: config.processorUrl,
+    timeoutMs:
+      config.processorProcessTimeoutMs ?? DEFAULT_PROCESSOR_PROCESS_TIMEOUT_MS,
+  });
+
+  app.use(
+    "/api/v1",
+    createProcessRouter({
+      maxUploadBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+      processorClient,
+    })
+  );
+
+  app.use(errorHandler);
 
   return app;
 }

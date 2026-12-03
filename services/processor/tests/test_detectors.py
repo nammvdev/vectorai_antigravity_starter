@@ -68,3 +68,28 @@ def test_contour_detector_handles_near_closed_rectangle_and_rejects_self_interse
     # Bowtie self-intersecting vertices must fail simple-polygon check.
     bowtie = [(0.0, 0.0), (100.0, 100.0), (100.0, 0.0), (0.0, 100.0)]
     assert is_simple_polygon(bowtie) is False
+
+
+def test_detectors_emit_continuous_pixel_center_coordinates() -> None:
+    # Exact 1-pixel horizontal line at row y=80, cols x=40..280 -> pixel centers (40.5, 80.5)..(280.5, 80.5)
+    fg = np.zeros((200, 320), dtype=np.uint8)
+    fg[80, 40:281] = 255
+    lines = detect_lines(fg)
+    assert len(lines) == 1
+    assert lines[0].start[1] == 80.5
+    assert lines[0].end[1] == 80.5
+    assert 40.0 <= lines[0].start[0] <= 41.0
+    assert 280.0 <= lines[0].end[0] <= 281.0
+    assert lines[0].support_ratio == 1.0
+
+    # Filled 20x16 block covering pixels x=10..29, y=12..27 -> pixel centers 10.5..29.5, 12.5..27.5
+    rect_fg = np.zeros((60, 80), dtype=np.uint8)
+    rect_fg[12:28, 10:30] = 255
+    contours = detect_contours(rect_fg)
+    assert len(contours) == 1
+    xs = [pt[0] for pt in contours[0].vertices]
+    ys = [pt[1] for pt in contours[0].vertices]
+    assert min(xs) == 10.5
+    assert max(xs) == 29.5
+    assert min(ys) == 12.5
+    assert max(ys) == 27.5
